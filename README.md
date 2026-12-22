@@ -1,8 +1,8 @@
-# 并发实验室
+# Go、Rust 和 Rattle 怎么选？
 
 [在线阅读图文报告](https://edwinleeh001.github.io/concurrency-field-notes/)
 
-从等待任务、TCP 回显到 HTTP 服务，比较 Rust/Tokio/Axum 与 Go/Gin 的吞吐、内存和尾延迟。对 5,000 条活跃连接进行批量调度、客户端采样与 Unix 域套接字对照，另附 Rattle 研究现状和技术选型资料。
+先按项目选择语言，比较 Go、Rust 和 Rattle 的开发方式、并发模型、内存管理、正确性保障、工具生态和部署现状。后半篇用 Go/Gin 与 Rust/Tokio/Axum 的本机实验分析内存、吞吐、尾延迟和调优。Rattle 的社区测试单独列出。
 
 - [源码与复现说明](downloads/experiments.zip)
 - [调优与诊断数据](data/retest.csv)
