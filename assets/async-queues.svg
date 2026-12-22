@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="410" viewBox="0 0 1000 410" role="img" aria-labelledby="title desc" lang="zh-CN">
+  <title id="title">Go 和 Rust Tokio 怎样把就绪任务分给工作线程</title>
+  <desc id="desc">左侧每个 goroutine 有独立的可增长栈，右侧每个 Tokio 任务的 Future 保存暂停后继续执行所需的状态。两侧都以六个就绪任务和四个工作线程为例。等待网络时，工作线程可以运行其他就绪任务。</desc>
+  <defs>
+    <style>
+      text {font-family:"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif;text-anchor:middle;fill:#122e33}
+      .heading {font-size:28px;font-weight:700;fill:currentColor}
+      .detail {font-size:21px;font-weight:500}
+      .scheduler {font-size:21px;font-weight:600;fill:#fff}
+      .worker {font-size:20px;font-weight:600}
+      .foot {font-size:20px;font-weight:500}
+    </style>
+    <g id="stack">
+      <path fill="currentColor" d="M-25 0h50v10h-50z"/>
+      <path fill="currentColor" opacity=".7" d="M-25 13h50v10h-50z"/>
+      <path fill="currentColor" opacity=".43" d="M-25 26h50v10h-50z"/>
+    </g>
+    <g id="future">
+      <rect x="-26" width="52" height="59" rx="4" fill="currentColor" fill-opacity=".07" stroke="currentColor" stroke-width="2"/>
+      <circle cy="15" r="6" fill="currentColor"/>
+      <path d="M-25 29H25" stroke="currentColor" stroke-width="1.5"/>
+    </g>
+    <g id="dispatch" fill="currentColor">
+      <path d="M65 159v17m74-17v17m74-17v17m74-17v17m74-17v17m74-17v17" fill="none" stroke="currentColor" stroke-width="2"/>
+      <path d="M60 173h10l-5 7zM134 173h10l-5 7zM208 173h10l-5 7zM282 173h10l-5 7zM356 173h10l-5 7zM430 173h10l-5 7z"/>
+      <path d="M32 184H468V230H32Z"/>
+      <path d="M85 230v35m110-35v35m110-35v35m110-35v35" fill="none" stroke="currentColor" stroke-width="2.5"/>
+      <path d="M78 260h14l-7 10zM188 260h14l-7 10zM298 260h14l-7 10zM408 260h14l-7 10z"/>
+      <path d="M38 276h94v44H38zM148 276h94v44h-94zM258 276h94v44h-94zM368 276h94v44h-94z" fill-opacity=".09"/>
+      <path d="M38 276h94m16 0h94m16 0h94m16 0h94" stroke="currentColor" stroke-width="3"/>
+      <g class="worker">
+        <text x="85" y="306">线程 1</text>
+        <text x="195" y="306">线程 2</text>
+        <text x="305" y="306">线程 3</text>
+        <text x="415" y="306">线程 4</text>
+      </g>
+    </g>
+  </defs>
+  <path fill="#f4f7f5" d="M0 0H1000V410H0Z"/>
+  <path d="M500 19V325M32 345H968" stroke="#c6d4d1" stroke-width="1.5"/>
+  <g color="#136393">
+    <text x="250" y="38" class="heading">Go · goroutine</text>
+    <text x="250" y="72" class="detail">每个任务有自己的小栈，按需增长</text>
+    <g fill="currentColor">
+      <use href="#stack" x="65" y="114"/>
+      <use href="#stack" x="139" y="101"/>
+      <path d="M114 140h50v10h-50z" opacity=".25"/>
+      <use href="#stack" x="213" y="114"/>
+      <use href="#stack" x="287" y="88"/>
+      <path d="M262 127h50v10h-50zM262 140h50v10h-50z" opacity=".25"/>
+      <use href="#stack" x="361" y="101"/>
+      <path d="M336 140h50v10h-50z" opacity=".25"/>
+      <use href="#stack" x="435" y="114"/>
+    </g>
+    <use href="#dispatch"/>
+    <text x="250" y="215" class="scheduler">Go 运行时调度器</text>
+  </g>
+  <g transform="translate(500 0)" color="#bd4421">
+    <text x="250" y="38" class="heading">Rust · Tokio 任务</text>
+    <text x="250" y="72" class="detail">Future 保存跨 await 仍需使用的状态</text>
+    <g fill="currentColor">
+      <use href="#future" x="65" y="90"/>
+      <use href="#future" x="139" y="90"/>
+      <use href="#future" x="213" y="90"/>
+      <use href="#future" x="287" y="90"/>
+      <use href="#future" x="361" y="90"/>
+      <use href="#future" x="435" y="90"/>
+      <path opacity=".8" d="M48 127h34v5H48zM122 127h18v5h-18zM196 127h25v5h-25zM270 127h34v5h-34zM344 127h22v5h-22zM418 127h34v5h-34z"/>
+      <path opacity=".5" d="M48 136h21v5H48zM122 136h30v5h-30zM196 136h13v5h-13zM270 136h27v5h-27zM344 136h16v5h-16zM418 136h18v5h-18z"/>
+    </g>
+    <use href="#dispatch"/>
+    <text x="250" y="215" class="scheduler">Tokio 多线程调度器</text>
+  </g>
+  <text x="500" y="383" class="foot">图中各以 4 个工作线程为例。任务等待网络 I/O 时，线程可以运行其他就绪任务。</text>
+</svg>

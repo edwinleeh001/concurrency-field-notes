@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="从 10 万个挂起任务到 5,000 条 HTTP 长连接，用同机压测、队列计数和传输对照拆解 Rust、Go 与 Rattle 的差异。提供原始数据和复现实验。">
+<title>5,000 条长连接，瓶颈在哪里？｜并发实验室</title>
+<link rel="stylesheet" href="assets/field.css">
+<link rel="icon" type="image/svg+xml" href="assets/mark.svg">
+</head>
+<body>
+<header><nav class="wrap"><a class="logo" href="#top"><img width="34" height="34" src="assets/mark.svg" alt="">并发实验室</a><div class="links"><a href="#history">首轮</a><a href="#tuning">调优</a><a href="#evidence">诊断</a><a href="#choice">选型</a><a href="#data">数据与源码</a></div></nav></header>
+<main id="top">
+<section class="hero"><div class="wrap intro">
+<div class="lede"><div class="strip"><i></i>HTTP/1.1 &nbsp; / &nbsp; Apple M1 Pro &nbsp; / &nbsp; 本机实测</div>
+<h1>5,000 条长连接，<br>瓶颈在哪里？</h1>
+<p>第一次测 JSON 接口，Gin 每秒比 Axum 多处理了约两万次请求。把 Tokio 每次处理的 I/O 事件上限从 1,024 调到 64，结果会怎样？</p>
+<a class="jump" href="#tuning">查看六轮复测 <span>↓</span></a></div>
+<figure class="opening"><div class="cap"><b>首轮吞吐量</b><span>POST /json · 万请求 / 秒</span></div><svg id="curve" role="img" aria-label="首轮四档并发数下两个框架的吞吐量走势" viewBox="0 0 530 306"></svg><figcaption>每个点为四轮中位数，横轴按四个测试档位排列。</figcaption></figure>
+</div></section>
+<div class="wrap article">
+<aside class="rail"><a href="#history">首轮数据</a><a href="#tuning">修改与复测</a><a href="#evidence">排队与重传</a><a href="#memory">内存开销</a><a href="#choice">三门语言</a><a href="#data">复现与来源</a></aside>
+<article>
+<section id="history">
+<div class="tag">01 / 基准</div><h2>连接数不同，吞吐排名也会变</h2>
+<p>每条连接发出一条请求，等完整响应回来再发下一条。5,000 条连接都在不断工作，和 5,000 条大部分时间空闲的连接差别很大。切换下表的两个接口，可以看出 JSON 处理对吞吐量的影响。</p>
+<div class="tools"><div class="seg" id="endpoints"></div><small id="history-note"></small></div>
+<div class="scroll"><table id="first"></table></div>
+<p class="fine">每格按 <b class="base">Axum</b> / <b class="gin">Gin</b> 排列。P99 是约 99% 的请求用时不超过的数值。RSS 是服务端进程驻留内存，包含基础开销。每项先算每轮结果，再取中位数。</p>
+<p>看 5,000 条连接这一行，Gin 在 JSON 测试里四轮都更快。即使换成只回 12 字节的纯文本，Gin 的吞吐量仍高 6.5%。这条线索让我们把注意力转向两类请求共有的路径。</p>
+<figure class="flow"><svg viewBox="0 0 800 180" role="img" aria-label="一次请求从客户端写入经 TCP 到 Tokio 排队再由 Axum 处理，响应返回客户端后才能发出下一条请求">
+<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#496d70"/></marker></defs>
+<g fill="none" stroke="#496d70" stroke-width="2" marker-end="url(#arr)"><path d="M131 73H214"/><path d="M324 73H407"/><path d="M568 73H651"/><path d="M712 104V144H89V104"/></g>
+<g fill="#14333a" font-size="20" text-anchor="middle" font-weight="600"><text x="81" y="81">客户端</text><text x="267" y="81">TCP</text><text x="489" y="81">Tokio 队列</text><text x="711" y="81">HTTP 处理</text></g>
+<g fill="#47646b" font-size="15.5" text-anchor="middle"><text x="81" y="37">写入请求</text><text x="267" y="37">本机回环</text><text x="489" y="37">唤醒任务</text><text x="711" y="37">解码与响应</text></g>
+<rect x="261" y="126" width="278" height="37" fill="#f4f7f5"/><text x="400" y="150" fill="#176957" font-size="17" text-anchor="middle">读完响应，再发下一条</text>
+</svg><figcaption>Axum 的请求路径示意。计时覆盖整次往返，只有请求处理这一段在运行具体的业务逻辑。</figcaption></figure>
+</section>
+<section id="tuning">
+<div class="tag">02 / 优化与复测</div><h2>把一批 I/O 事件限制为 64 个</h2>
+<p>Tokio 可以一次取出许多就绪的 I/O 事件。每个工作线程的<a href="https://github.com/tokio-rs/tokio/blob/tokio-1.55.0/tokio/src/runtime/builder.rs#L2047-L2091">本地队列能容纳 256 个任务</a>，队列满时一部分任务会转移到全局队列。就绪事件集中到来时，大批量唤醒可能增加排队和跨线程调度。</p>
+<p>我们筛选了几种配置，包括缩小批量、更改轮询间隔和拆分运行时。单轮探索里，64 的 P99 最低，因此把这个配置留到独立复测。工作线程数、请求体和响应体都不变。</p>
+<div class="codebox"><div><span>Rust &nbsp; · &nbsp; Tokio 1.55.0</span><button id="copy">复制代码</button></div><pre><code id="recipe">let runtime = tokio::runtime::Builder::new_multi_thread()
+    .worker_threads(4)
+    .enable_all()
+    <mark>.max_io_events_per_tick(64)</mark>
+    .build()
+    .unwrap();
+runtime.block_on(serve());</code></pre><small>示意写法。serve() 代表启动 HTTP 服务的异步函数，完整实现见源码包中的 tune.rs。</small></div>
+<h3>5,000 条连接下，谁更快？</h3>
+<p>这次把原版 Axum、调优版 Axum 和 Gin 放进同一轮。每次只启动一个服务进程，六轮覆盖全部六种先后顺序。每次持续 5 秒，使用同一份增强版客户端。</p>
+<div id="summary" class="focus"></div>
+<div id="metric" class="seg"></div>
+<figure id="dist"></figure>
+<div class="scroll"><table id="repeat"></table></div>
+<div id="interpret"></div>
+<p>复核时换回原来的轻量客户端，每轮测 3 秒，调优版相对原版的提升缩小到 <strong>1.8%</strong>。5 秒测试里的 15.3% 并非固定收益。两组同时改变了客户端采样和测试时长，无法拆分各自的影响。</p>
+<details><summary>查看六轮明细和原客户端复核</summary><div class="scroll"><table id="raw"></table></div><p id="control"></p></details>
+</section>
+<section id="evidence">
+<div class="tag">03 / 定位瓶颈</div><h2>排队发生在哪一段？</h2>
+<p>两套框架的 P99 都在高并发时大幅上升。为了区分应用、运行时和传输层的影响，我们增加了三个对照。每个对照只回答一部分问题。</p>
+<h3>① 工作线程的本地队列出现过溢出</h3>
+<p>单独构建带 Tokio 运行时计数器的版本，约每 40 毫秒采样一次。这里的“溢出”指本地队列满后把任务转移出去，任务不会因此丢失。</p>
+<div class="scroll"><table id="queue"></table></div>
+<p id="queue-note"></p>
+<h3>② 在 TCP 回环上，部分请求需要重传</h3>
+<p id="tcp-note"></p>
+<figure id="tcpgraph"></figure>
+<p class="fine">只读取客户端每个连接的 TCP_CONNECTION_INFO。从预热后到最后一次响应返回，重传包计数增量除以发送包计数增量。只覆盖请求方向，重传不等于已确认丢包。</p>
+<h3>③ 保留 HTTP，换掉本机 TCP 传输</h3>
+<p>用 Unix 域套接字在两个本机进程间传送相同的 HTTP/1.1 请求。服务器仍要路由、解析 JSON、求和及序列化。这个对照移除了 TCP/IP 路径，也改变了内核缓冲和唤醒方式。TCP 数据为 6 轮，每轮 5 秒。Unix 域套接字数据为 3 轮，每轮 3.6 秒。吞吐单位为次/秒。</p>
+<div class="scroll"><table id="uds"></table></div>
+<div class="focus" id="verdict"></div>
+</section>
+<section id="memory">
+<div class="tag">04 / 并发模型</div><h2>一个等待任务要占多少内存？</h2>
+<p>Go 的 goroutine 带有可增长的栈。Rust 的异步函数编译为 Future，跨越 await 还会用到的数据保存在状态里。两者都能让大量任务共用少量工作线程。</p>
+<figure><a href="assets/async-queues.svg" target="_blank" rel="noopener"><img src="assets/async-queues.svg" alt="Go 与 Tokio 调度轻量任务的示意图，点击可看大图" class="diagram"></a><figcaption>并发模型简图，可点击放大。一个等待任务不需要独占一条系统线程。</figcaption></figure>
+<div id="memory-plot"></div>
+<p class="fine">挂起任务和裸 TCP 各 6 轮。HTTP 使用最初 4 轮的 JSON 测试。条长按每行的 Go 数值归一化，跨行请比较标出的 MiB。这里比较的是整个服务端进程。</p>
+<p>10 万个只等一个信号的任务，Go 的内存约为 Tokio 的 10.1 倍。加上连接对象、读写缓冲、HTTP 解析和序列化，1 万条活跃 HTTP 连接的差距约为 1.33 倍。两个实验的并发数也不同，不能把这个倍数套到自己的应用上。</p>
+<details><summary>裸 TCP 的吞吐和延迟</summary><p>1,000 条连接各完成 600 次 64 字节回显。Tokio 与 Go 分别达到 150,285 和 143,042 次/秒，P50 分别为 6.33 和 6.46 ms，P99 分别为 15.43 和 12.12 ms。这个实验不解析 HTTP，也没有 TLS。</p></details>
+</section>
+<section id="choice">
+<div class="tag">05 / 语言选型</div><h2>何时选 Go、Rust 或 Rattle？</h2>
+<div class="options"><div><h3 class="gin">Go</h3><p><strong>偏重服务开发效率。</strong>goroutine、channel、net/http 与性能分析工具适合做 API、任务调度和云服务。用实际请求分配量与 GC 指标判断内存和延迟成本。</p></div><div><h3 class="base">Rust</h3><p><strong>偏重资源控制。</strong>所有权和借用检查帮助管理内存，Tokio 与 Axum 可支撑异步服务。适合网络代理、存储引擎和内存预算紧张的服务。团队需要承担学习与构建成本。</p></div><div><h3>Rattle</h3><p><strong>偏重可验证性研究。</strong><a href="https://github.com/anthropics/rattle">这门语言</a>借鉴 Rust，允许写下函数的前置和后置条件，并用 AnTT 检查证明。官方仍标为研究预览，目标平台限于 x86-64 Linux，暂不建议生产部署。</p></div></div>
+<h3>从项目约束出发</h3>
+<div class="scroll"><table><thead><tr><th>项目</th><th>优先试用</th><th>先确认什么</th></tr></thead><tbody>
+<tr><td>API、Agent 请求调度</td><td>Go + Gin</td><td>下游耗时、限流、开发周期</td></tr>
+<tr><td>连接密集的代理</td><td>两者对测</td><td>每条连接的内存与尾延迟</td></tr>
+<tr><td>存储或本地计算</td><td>Rust</td><td>热点算法、内存与分配成本</td></tr>
+<tr><td>验证关键算法的规格</td><td>Rattle 研究原型</td><td>证明覆盖范围和可信假设</td></tr>
+</tbody></table></div>
+<p>Go 有 Go Modules、pprof、gRPC 和成熟的云服务工具。Rust 有 Cargo、Tokio、Axum、SQLx 和 Tonic。Rattle 目前主要依赖 Bazel 构建，尚无官方包注册中心。对需要快速上线的团队，现成的库和维护经验也会影响选型。</p>
+<h3>Rust 已经有多少人在用？</h3>
+<p><a href="https://survey.stackoverflow.co/2026/technology/data/languages">Stack Overflow 2026 调查</a>中，14,099 名回答者里有 18.0% 在过去一年用 Rust 做过较多开发，Go 是 16.5%。这是多选问卷，无法由此推算市场份额。Cloudflare 的 <a href="https://github.com/cloudflare/pingora">Pingora</a> 和 <a href="https://go.dev/solutions/mercadolibre">MercadoLibre 的 Go 服务</a> 提供了两种生产案例。</p>
+<h3>Anthropic 为什么要做 Rattle？</h3>
+<p>如果越来越多的代码由 AI 编写，人类怎么检查实现符合预期？Rattle 让模型也能参与生成证明。以<a href="https://github.com/anthropics/rattle/blob/main/rattle/examples/zlib/README.md">官方压缩库实验</a>为例，三种实现都按同一份规格验证，包括手写汇编。人仍需审核规格和假设，证明本身也不承诺程序的时间和内存消耗。</p>
+<details><summary>Rattle 的社区跑分能告诉我们什么？</summary><p>在社区 32 MiB ASCII 文本处理测试中，Rattle 的 Rust 方言已验证构建耗时 88.28 ms、Rust -O 76.92 ms、Go 140.49 ms。另一台 96 vCPU 服务器运行并行分形计算时，三者分别为 172、174、178 ms。负载和机器不同，不能互相换算。</p><p>社区的 10 万任务等待实验用 Rattle 原生线程对比 Go goroutine。即使语言支持 async，实际任务大小和 I/O 调度仍取决于编译器、执行器和代码结构。本次没有在同一环境测 Rattle，不能拿 Rust 成绩代替它。</p></details>
+</section>
+<section id="data"><div class="tag">06 / 复现</div><h2>数据、方法与源码</h2>
+<p>Apple M1 Pro，8 核，32 GiB，macOS 27.3.1。Rust 1.100.1、Tokio 1.55.0、Axum 0.8.9，Go 1.27.5、Gin 1.12.0。Tokio 使用 4 个工作线程，Go 服务端和独立压测进程各设 GOMAXPROCS=4，均未绑核。</p>
+<p>每连接预热 8 次，关闭访问日志，不使用 TLS、数据库和外部 API。每轮新启服务进程。逐个校验状态、长度与响应正文。吞吐只算计时窗内完成的请求，延迟包含截止时仍在途的请求。RSS 每约 50 毫秒采样，未计客户端和内核套接字。单机短测无法代替异机长稳测试。</p>
+<div class="downloads"><a href="downloads/experiments.zip" download>完整实验源码与数据 <span>ZIP ↓</span></a><a href="data/retest.csv" download>调优与诊断记录 <span>CSV ↓</span></a><a href="data/http.csv" download>首轮 HTTP · 56 次 <span>CSV ↓</span></a><a href="data/tasks.csv" download>等待任务与裸 TCP · 36 次 <span>CSV ↓</span></a></div>
+<details><summary>实验口径与各阶段样本量</summary><div id="protocol"></div></details>
+<details><summary>官方文档、调查与社区测试</summary><div id="sources"></div></details>
+</section>
+</article></div>
+</main><footer><div class="wrap"><span>并发实验室 · 2026 年 12 月</span><a href="#top">回到顶部 ↑</a></div></footer>
+<script src="assets/data.js"></script><script src="assets/charts.js"></script></body></html>
