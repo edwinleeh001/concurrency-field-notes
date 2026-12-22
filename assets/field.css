@@ -52,3 +52,26 @@ details{margin-top:17px;border-top:1px solid var(--hair);padding:13px 0 0}summar
 .compare tr{margin-bottom:12px}.mobile-name{display:block;font-weight:650}
 }
 @media(max-width:360px){.word svg{display:none}.pick{grid-template-columns:53px auto}.word{font-size:16px}.picks{padding:2px 13px}.pick p{font-size:13px}}
+
+/* Colab TCP comparison */
+.linux-key,.linux-key span{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.linux-key{gap:12px 30px;font-size:17px;font-weight:700;margin:19px 0 24px}
+.linux-key span:before{content:'';width:9px;height:9px;background:currentColor;border-radius:50%}
+.linux-key small{font-size:14px;font-weight:460}
+.linux-ctrl{justify-content:space-between;padding-top:20px;border-top:1px solid var(--hair);margin-bottom:18px}
+.linux-ctrl b{font-size:15px}
+#linux-bars{display:grid;grid-template-columns:1fr 1fr;gap:28px;margin-top:15px}
+#linux-bars .barline{gap:12px;margin:14px 0}
+#linux-bars .barline b{flex-basis:51px}
+#linux-bars .barline strong{width:58px;font-size:15px}
+#linux-bars .track{height:13px}
+#linux-bars .track em{height:8px;width:8px;border-width:1.5px}
+#linux-bars .shead{font-size:16px;border-bottom:1px solid var(--hair);padding-bottom:8px}
+#linux-bars .shead span{font-size:13px}
+#linux-take{font-size:16px}
+#colab details code{overflow-wrap:anywhere}
+#linux-raw-label{font-size:15px}
+#linux-rounds tbody tr:nth-child(8n+5),#linux-rounds tbody tr:nth-child(8n+6),#linux-rounds tbody tr:nth-child(8n+7),#linux-rounds tbody tr:nth-child(8n+8){background:var(--mist)}
+#linux-rounds td{font-size:14px;padding:8px}
+@media(max-width:760px){#linux-bars{grid-template-columns:1fr;gap:9px}.linux-key{gap:6px 18px;font-size:15px}.linux-key small{font-size:13px}#conn-pick button{font-size:13px;padding:5px 10px}#linux-bars .barline{font-size:14px}.linux-ctrl{margin:17px 0 0}.linux-ctrl b{font-size:14px}#linux-table th,#linux-table td,#linux-slope th,#linux-slope td,#linux-control th,#linux-control td{padding:10px 6px;font-size:12px}#linux-bars .shead{font-size:15px}#linux-rounds td{font-size:13px}}
+@media(max-width:370px){#conn-pick button{font-size:12px;padding:5px 7px}#linux-table td,#linux-table th{font-size:11px;padding:9px 4px}}
