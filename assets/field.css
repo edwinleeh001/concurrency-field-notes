@@ -75,3 +75,44 @@ details{margin-top:17px;border-top:1px solid var(--hair);padding:13px 0 0}summar
 #linux-rounds td{font-size:14px;padding:8px}
 @media(max-width:760px){#linux-bars{grid-template-columns:1fr;gap:9px}.linux-key{gap:6px 18px;font-size:15px}.linux-key small{font-size:13px}#conn-pick button{font-size:13px;padding:5px 10px}#linux-bars .barline{font-size:14px}.linux-ctrl{margin:17px 0 0}.linux-ctrl b{font-size:14px}#linux-table th,#linux-table td,#linux-slope th,#linux-slope td,#linux-control th,#linux-control td{padding:10px 6px;font-size:12px}#linux-bars .shead{font-size:15px}#linux-rounds td{font-size:13px}}
 @media(max-width:370px){#conn-pick button{font-size:12px;padding:5px 7px}#linux-table td,#linux-table th{font-size:11px;padding:9px 4px}}
+
+/* HTTP/1.1 + JSON on Linux */
+#http-json code{overflow-wrap:anywhere}
+#http-json h3{scroll-margin-top:30px}
+.json-phrase{white-space:nowrap}
+.json-ctrl{justify-content:space-between;border-top:1px solid var(--hair);padding-top:18px;font-size:15px}
+.json-ctrl button{padding:5px 13px}
+#json-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px;margin:21px 0 5px}
+#json-pair .shead{border-bottom:1px solid var(--hair);padding-bottom:7px;font-size:16px}
+#json-pair .barline{gap:11px;margin:14px 0}
+#json-pair .barline b{flex:0 0 85px;font-size:13px}
+#json-pair .barline strong{font-size:14px;width:58px}
+#json-pair .track{height:13px}
+#json-pair .track em{height:8px;width:8px;border-width:1.5px}
+.json-delta{font-size:13px;line-height:1.65;color:var(--grey);background:var(--mist);padding:8px 12px;border-radius:5px}
+.json-grid{margin:21px 0 14px}
+.json-grid .section-key{font-size:14px;font-weight:680;color:var(--grey);margin-bottom:6px}
+.json-grid td,.json-grid th{padding:9px 11px}
+.json-grid .scroll{margin:0}
+.json-grid tr:last-child td{border-bottom-color:var(--hair)}
+#json-primary .json-grid + .json-grid,#json-secondary .json-grid + .json-grid{margin-top:18px}
+#json-secondary .json-grid td:first-child{font-weight:600}
+#json-rounds td{font-size:14px;padding:8px}
+#json-rounds .break td{border-top:2px solid #aec4bf}
+#json-load{margin-top:15px}
+.json-example pre{margin-top:5px}
+.json-example code{white-space:pre-wrap}
+@media(max-width:760px){
+ #json-pair{grid-template-columns:1fr;gap:13px}
+ .json-ctrl{padding-top:14px;margin-top:15px}
+ .json-ctrl b{font-size:14px}
+ #json-pair .shead{font-size:15px}
+ #json-pair .shead span{font-size:12px}
+ #json-pair .barline{margin:11px 0}
+ .json-grid td,.json-grid th{padding:9px 6px;font-size:12px}
+ .json-grid .section-key{font-size:13px}
+ #json-rounds td{font-size:12px}
+}
+@media(max-width:375px){.json-grid td,.json-grid th{padding:9px 3px;font-size:11px}.json-ctrl button{padding:5px 9px}}
+@media(max-width:760px){#http-json h2{text-wrap:wrap}.json-phrase{display:block}}
+@media(max-width:365px){#http-json h2{font-size:23px}}

@@ -2,13 +2,13 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="Go、Rust 和 Rattle 怎么选？从开发效率、并发模型、内存管理和生态出发。先看三门语言在 Colab Linux 下的高并发实测，再看 Gin 与 Axum 的 HTTP 瓶颈和调优。">
+<meta name="description" content="Go、Rust 和 Rattle 怎么选？从开发效率、并发模型、内存管理和生态出发。先看三门语言在 Colab Linux 下的 HTTP + JSON 和 TCP 回显实测，再看 Gin 与 Axum 的 HTTP 瓶颈和调优。">
 <title>Go、Rust 和 Rattle 怎么选？｜并发实验室</title>
-<link rel="stylesheet" href="assets/field.css?v=3">
+<link rel="stylesheet" href="assets/field.css?v=4">
 <link rel="icon" type="image/svg+xml" href="assets/mark.svg">
 </head>
 <body>
-<header><nav class="wrap"><a class="logo" href="#top"><img width="34" height="34" src="assets/mark.svg" alt="">并发实验室</a><div class="links"><a href="#choice">怎么选</a><a href="#features">核心差异</a><a href="#colab">实验数据</a><a href="#tuning">调优</a><a href="#data">数据与源码</a></div></nav></header>
+<header><nav class="wrap"><a class="logo" href="#top"><img width="34" height="34" src="assets/mark.svg" alt="">并发实验室</a><div class="links"><a href="#choice">怎么选</a><a href="#features">核心差异</a><a href="#http-json">实验数据</a><a href="#tuning">调优</a><a href="#data">数据与源码</a></div></nav></header>
 <main id="top">
 <section class="hero"><div class="wrap intro">
 <div class="lede"><div class="strip"><i></i>编程语言选型指南</div>
@@ -25,7 +25,7 @@
 </div>
 </div></section>
 <div class="wrap article">
-<aside class="rail"><a href="#choice">按项目选型</a><a href="#features">核心差异</a><a href="#colab">Linux 三语言实测</a><a href="#memory">Mac 内存实测</a><a href="#history">Mac HTTP 实测</a><a href="#tuning">修改与复测</a><a href="#evidence">排队与重传</a><a href="#data">复现与来源</a></aside>
+<aside class="rail"><a href="#choice">按项目选型</a><a href="#features">核心差异</a><a href="#http-json">Linux HTTP + JSON</a><a href="#colab">Linux TCP 回显</a><a href="#memory">Mac 内存实测</a><a href="#history">Mac HTTP 实测</a><a href="#tuning">修改与复测</a><a href="#evidence">排队与重传</a><a href="#data">复现与来源</a></aside>
 <article>
 <section id="choice">
 <div class="tag">01 / 项目选型</div><h2>从项目里最难的部分开始选</h2>
@@ -56,9 +56,43 @@
 <h3>Anthropic 为什么要做 Rattle？</h3>
 <p>当 AI 写出大量代码，逐行审查会越来越费时。<a href="https://github.com/anthropics/rattle">Anthropic 希望让模型也参与生成证明</a>，再由检查器验证实现符合规格。以<a href="https://github.com/anthropics/rattle/blob/main/rattle/examples/zlib/README.md">官方压缩库实验</a>为例，三种实现都按同一份规格验证，包括手写汇编。人仍需审核规格和假设，证明本身也不承诺程序的时间和内存消耗。</p>
 </section>
+<section id="http-json">
+<div class="tag">03 / Google Colab · HTTP/1.1 + JSON</div>
+<h2>5,000 和 10,000 条长连接，<span class="json-phrase">谁处理得更快？</span></h2>
+<p>在同一台 Colab Linux 虚拟机上，每次 <code>POST /json</code> 都要解析 ID、名称和 10 个整数，算出数量与总和，再把结果编码成 JSON 发回。客户端轮换 256 组输入，逐条检查状态码、内容类型、长度和完整响应体。</p>
+<p><b>先看实现差别。</b>Go 用 Gin，Rust 用 Tokio + Axum。Rattle 用原生异步任务和专用解析器，只支持本次需要的 HTTP 和 JSON 格式，构建时跳过了形式化证明。后面还有一组<a href="#same-scope">三门语言都用精简服务的对照</a>。</p>
+<div class="tools json-ctrl"><div class="seg" id="json-mode" role="group" aria-label="选择服务端组合"></div><div class="seg" id="json-choose" role="group" aria-label="选择 HTTP 和 JSON 图表指标"></div></div>
+<div id="json-pair" aria-live="polite"></div>
+<p class="fine">两档使用相同刻度。条形为 5 轮中位数，圆点为每一轮。吞吐量越高越好，RSS 和 P99 越低越好。</p>
+<div id="json-primary"></div>
+<p class="fine">吞吐量以每秒成功请求数计，P50、P99 为客户端往返时间。RSS 只统计服务进程的常驻内存，包含运行时和共享页，不含客户端及内核套接字。</p>
+<div class="focus" id="json-reading"><p><b>5,000 条连接时，</b>Rattle 的吞吐量是 Gin 的 3.58 倍、Axum 的 1.87 倍，RSS 分别低 94.1% 和 86.4%。</p><p><b>10,000 条连接时，</b>Rattle 每秒处理 53,281 次请求，是 Gin 的 4.33 倍、Axum 的 1.83 倍。三者的 RSS 分别为 15.91、310.96、140.13 MiB。单看两个通用框架，Axum 的吞吐量是 Gin 的 2.36 倍，RSS 低 54.9%。</p></div>
+<h3 id="same-scope">给 Go 和 Rust 换上精简解析器，差距还剩多少？</h3>
+<p>三份精简服务都用 1,024 字节请求缓存和 256 字节响应缓存。Go 用 goroutine 和单独编写的解析器。Rust 和 Rattle 共用同一份解析与 epoll 事件循环代码，编译时只调整泛型约束和系统调用接口。</p>
+<div id="json-secondary"></div>
+<p id="json-equal"><b>精简后的 Rust 在两档中都占用最少内存。</b>5,000 条连接时，Rust 从 Axum 的 71.88 MiB 降到 8.57 MiB，同时以每秒 53,440 次超过了 Rattle 的 49,086 次。到 10,000 条连接时，精简 Rust 为 15.09 MiB，Rattle 为 15.91 MiB，差距只有 0.82 MiB。此时 Rattle 的吞吐中位数高出 46.4%，但两者的逐轮结果有重叠。部分轮次压测端 CPU 占用超过 95%，这组数字无法确定服务器的吞吐上限。</p>
+<p class="fine">两组表格中的 Rattle 取自同一批测试。对照组同时改变了 HTTP 处理、JSON 解析、缓冲策略等，Rust 还改变了调度方式。不能把全部差距归给某个框架或编译器。</p>
+<details><summary>逐轮结果与 CPU 占用 · 50 次</summary>
+<div class="seg" id="json-load" role="group" aria-label="切换逐轮记录的连接数"></div>
+<div class="scroll"><table id="json-rounds"></table></div>
+<p class="fine">CPU 占用以一个逻辑 CPU 为 100%，由计时区间内首尾两次进程 CPU 时间差估算。每一轮的样本和汇总可从下方下载。</p></details>
+<details><summary>请求样例与精简实现的限制</summary>
+<p>以下是协议自测用的一组输入。正式压测每条连接轮流发送不同 ID、名称、数组和键顺序的请求，先收完一个响应再发下一个。所有请求都复用 HTTP/1.1 连接。</p>
+<div class="codebox json-example"><small>POST /json　·　application/json</small><pre><code>{"name":"Near_7","values":[0,1,2,3,4,5,6,7,8,9],"id":1234}</code></pre><small>HTTP/1.1 200 OK　·　application/json</small><pre><code>{"id":1234,"name":"Near_7","count":10,"sum":45}</code></pre></div>
+<p>在计时之外单独发送这个样例，五个版本都返回了相同的 47 字节 JSON。算上状态行和响应头，Gin 共 170 字节，Axum 共 155 字节，Rattle 共 118 字节，精简 Go 和 Rust 分别为 118 和 118 字节。框架默认响应头的开销也计入了端到端测试。</p>
+<p>精简服务使用 Content-Length，不支持通用分块编码。名称只允许至多 32 个英文字母、数字、下划线或连字符。ID 和数组成员为最多八位的非负整数，数组最多 32 项。专用实现只用于受控实验。接入其他业务前需要补齐通用协议能力和异常处理。</p>
+</details>
+<details><summary>同机环境、编译方式与计时口径</summary>
+<p><b>机器与软件</b>　Google Colab，Linux 6.6.159+，Intel Xeon 2.20 GHz，12.67 GiB 内存。服务端和压测端分别绑定 CPU 0 和 CPU 1，系统显示两者是同一核心的两个硬件线程。服务端只用一个工作线程，启用 TCP_NODELAY，不使用 TLS、数据库、压缩或访问日志。</p>
+<p>Go 1.27.5、Gin 1.12.0 使用默认 JSON 栈，GOMAXPROCS=1。Rust 1.100.1、Tokio 1.55.0、Axum 0.8.9 使用 current_thread、Serde 和 release 构建。Rattle 使用<a href="https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56">原生语法与标准库</a>，校验了<a href="https://github.com/CS21B043/rattle-bench/releases/tag/rattle-3237c1496">社区编译器</a>的 SHA-256，使用 <code>--unproved -O3 --whole-program</code> 构建，<a href="https://github.com/anthropics/rattle/blob/main/rattle/README.md#building-without-proofs">未做形式化证明</a>。</p>
+<p><b>50 轮与 1,000 万次计时请求</b>　两档连接、5 个实现，每组独立重复 5 轮。每轮重启服务，轮换顺序，每个实现在各档位的 5 个位置各出现一次。每条连接预热 5 次，全部就绪后等 300 毫秒再统一放行。每轮 20 万次，5,000 条连接每条 40 次，10,000 条每条 20 次。建连、预热、关闭均在计时区间外。</p>
+<p><b>统计</b>　吞吐按统一放行至最后一个完整响应计算。每个请求从写入前计到读完响应。每约 40 毫秒读取服务进程 <code>/proc/PID/smaps_rollup</code>，每轮取活跃期 RSS 中位数。表中各列分别取 5 轮中位数，比例按未舍入数字计算。每轮末尾部分连接会先完成，连接数不代表全程在途请求数。结果受虚拟机调度、回环网络和客户端处理能力影响。</p>
+</details>
+<div class="downloads"><a href="https://colab.research.google.com/github/edwinleeh001/concurrency-field-notes/blob/main/downloads/http-json.ipynb" target="_blank" rel="noopener">在 Colab 中复现 HTTP 实验 <span>↗</span></a><a href="data/http-json.csv" download>HTTP + JSON · 50 轮记录 <span>CSV ↓</span></a></div>
+</section>
 <section id="colab">
-<div class="tag">03 / Google Colab · Linux 实测</div>
-<h2>同样的长连接，谁更快、谁更省内存？</h2>
+<div class="tag">04 / Google Colab · TCP 回显</div>
+<h2>只做 64 字节 TCP 回显，结果有何变化？</h2>
 <p>在同一台虚拟机上，客户端发出 64 字节，服务器原样返回。每条连接收到并核对完整响应后，再发下一条。每个服务端都只用一个工作线程。只测 TCP 回显，未加入 HTTP、JSON、数据库或 TLS。Rattle 使用原生语法编译，跳过了形式化证明。</p>
 <div class="linux-key"><span class="gin">Go <small>goroutine</small></span><span class="base">Rust <small>Tokio</small></span><span class="io64">Rattle <small>async + epoll</small></span></div>
 <div class="tools linux-ctrl"><b>并发连接数</b><div class="seg" id="conn-pick" role="group" aria-label="切换 Colab 并发连接数"></div></div>
@@ -88,7 +122,7 @@
 <div class="downloads"><a href="https://colab.research.google.com/github/edwinleeh001/concurrency-field-notes/blob/main/downloads/colab.ipynb" target="_blank" rel="noopener">在 Colab 中复现 <span>↗</span></a><a href="data/colab.csv" download>Linux 逐轮记录 · 64 次 <span>CSV ↓</span></a></div>
 </section>
 <section id="memory">
-<div class="tag">04 / Mac · 内存实测</div><h2>从挂起任务到活跃连接，内存差多少？</h2>
+<div class="tag">05 / Mac · 内存实测</div><h2>从挂起任务到活跃连接，内存差多少？</h2>
 <p>接下来换到 Apple M1 Pro。挂起任务与裸 TCP 两组实验比较 <strong class="gin">Go 的 goroutine</strong> 和 <strong class="base">Rust 的 Tokio 任务</strong>。HTTP 实验再分别加入 Gin 和 Axum。Rattle 目前无法在这台 Mac 上原生运行。机器、系统、并发设置和采样方法都变了，请在各自的实验内比较。</p>
 <p>先让任务只等待一个信号，再看 TCP 回显和 HTTP 请求。任务越复杂，缓冲区、连接对象和协议解析所占的内存就越值得关注。</p>
 <div id="memory-plot"></div>
@@ -97,7 +131,7 @@
 <details><summary>裸 TCP 的吞吐和延迟</summary><p>1,000 条连接各完成 600 次 64 字节回显。Tokio 与 Go 分别达到 150,285 和 143,042 次/秒，P50 分别为 6.33 和 6.46 ms，P99 分别为 15.43 和 12.12 ms。这个实验不解析 HTTP，也没有 TLS。</p></details>
 </section>
 <section id="history">
-<div class="tag">05 / Mac · HTTP 实测</div><h2>5,000 条长连接下，为什么 Gin 更快？</h2>
+<div class="tag">06 / Mac · HTTP 实测</div><h2>5,000 条长连接下，为什么 Gin 更快？</h2>
 <p>每条连接发出一条请求，等完整响应回来再发下一条。5,000 条连接都在不断工作，和 5,000 条大部分时间空闲的连接差别很大。切换下表的两个接口，可以看出 JSON 处理对吞吐量的影响。</p>
 <figure class="opening"><div class="cap"><b>Rust Axum 与 Go Gin 的吞吐量</b><span>POST /json · 万次/秒</span></div><svg id="curve" role="img" aria-label="首轮四档并发数下两个框架的吞吐量走势" viewBox="0 0 530 306"></svg><figcaption>图中为 JSON 接口的四轮中位数。横轴按测试档位排列，下表可单独切换接口。</figcaption></figure>
 <div class="tools"><div class="seg" id="endpoints"></div><small id="history-note"></small></div>
@@ -113,7 +147,7 @@
 </svg><figcaption>Axum 的请求路径示意。计时覆盖整次往返，只有请求处理这一段在运行具体的业务逻辑。</figcaption></figure>
 </section>
 <section id="tuning">
-<div class="tag">06 / Mac · 优化与复测</div><h2>把一批 I/O 事件限制为 64 个</h2>
+<div class="tag">07 / Mac · 优化与复测</div><h2>把一批 I/O 事件限制为 64 个</h2>
 <p>Tokio 可以一次取出许多就绪的 I/O 事件。每个工作线程的<a href="https://github.com/tokio-rs/tokio/blob/tokio-1.55.0/tokio/src/runtime/builder.rs#L2047-L2091">本地队列能容纳 256 个任务</a>，队列满时一部分任务会转移到全局队列。就绪事件集中到来时，大批量唤醒可能增加排队和跨线程调度。</p>
 <p>我们筛选了几种配置，包括缩小批量、更改轮询间隔和拆分运行时。单轮探索里，64 的 P99 最低，因此把这个配置留到独立复测。工作线程数、请求体和响应体都不变。</p>
 <div class="codebox"><div><span>Rust &nbsp; · &nbsp; Tokio 1.55.0</span><button id="copy">复制代码</button></div><pre><code id="recipe">let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -134,7 +168,7 @@ runtime.block_on(serve());</code></pre><small>示意写法。serve() 代表启�
 <details><summary>查看六轮明细和原客户端复核</summary><div class="scroll"><table id="raw"></table></div><p id="control"></p></details>
 </section>
 <section id="evidence">
-<div class="tag">07 / Mac · 定位瓶颈</div><h2>排队发生在哪一段？</h2>
+<div class="tag">08 / Mac · 定位瓶颈</div><h2>排队发生在哪一段？</h2>
 <p>两套框架的 P99 都在高并发时大幅上升。为了区分应用、运行时和传输层的影响，我们增加了三个对照。每个对照只回答一部分问题。</p>
 <h3>① 工作线程的本地队列出现过溢出</h3>
 <p>单独构建带 Tokio 运行时计数器的版本，约每 40 毫秒采样一次。这里的“溢出”指本地队列满后把任务转移出去，任务不会因此丢失。</p>
@@ -149,7 +183,10 @@ runtime.block_on(serve());</code></pre><small>示意写法。serve() 代表启�
 <div class="scroll"><table id="uds"></table></div>
 <div class="focus" id="verdict"></div>
 </section>
-<section id="data"><div class="tag">08 / 复现</div><h2>数据、方法与源码</h2>
+<section id="data"><div class="tag">09 / 复现</div><h2>数据、方法与源码</h2>
+<h3>Linux · 三门语言的 HTTP + JSON</h3>
+<p>压缩包包括五份服务端实现、请求生成与校验代码、测量环境、原始进程采样和 50 轮汇总。可用其中的 <code>audit.py</code> 单独复核结果。</p>
+<div class="downloads"><a href="downloads/http-json.zip" download>HTTP 源码与原始采样 <span>ZIP ↓</span></a><a href="downloads/http-json.ipynb" download>HTTP 实验笔记本 <span>IPYNB ↓</span></a></div>
 <h3>Linux · 三门语言的 TCP 回显</h3>
 <p>Colab 笔记本包含完整源码和运行步骤。压缩包另附编译器与程序的哈希、逐轮数据、原始进程采样和核对脚本。</p>
 <div class="downloads"><a href="downloads/colab.zip" download>源码与原始采样 <span>ZIP ↓</span></a><a href="downloads/colab.ipynb" download>可复现的 Colab 笔记本 <span>IPYNB ↓</span></a></div>
@@ -163,4 +200,4 @@ runtime.block_on(serve());</code></pre><small>示意写法。serve() 代表启�
 </section>
 </article></div>
 </main><footer><div class="wrap"><span>并发实验室 · 2026 年 12 月</span><a href="#top">回到顶部 ↑</a></div></footer>
-<script src="assets/data.js"></script><script src="assets/charts.js"></script><script src="assets/colab.js"></script></body></html>
+<script src="assets/data.js"></script><script src="assets/charts.js"></script><script src="assets/colab.js"></script><script src="assets/http-json.js"></script></body></html>
