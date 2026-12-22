@@ -116,3 +116,58 @@ details{margin-top:17px;border-top:1px solid var(--hair);padding:13px 0 0}summar
 @media(max-width:375px){.json-grid td,.json-grid th{padding:9px 3px;font-size:11px}.json-ctrl button{padding:5px 9px}}
 @media(max-width:760px){#http-json h2{text-wrap:wrap}.json-phrase{display:block}}
 @media(max-width:365px){#http-json h2{font-size:23px}}
+
+
+/* Colab scheduling and memory experiment */
+#rust-epoll .ep-summary td,#rust-epoll .ep-summary th{padding:9px 12px}
+.ep-summary td:first-child{font-size:14px}
+.ep-summary tr.ep-break td{border-top:2px solid #b3c9c4}
+.ep-summary .ep-tuned{background:#eff8f5}
+.ep-summary td:nth-child(3){font-weight:650}
+.ep-summary th small{font-size:12px}
+.ep-chart{border:1px solid var(--hair);border-radius:12px;padding:18px 22px 15px;margin:20px 0}
+.ep-chart .tools{margin:0 0 18px}
+.ep-line{display:grid;grid-template-columns:54px 1fr 66px 84px;align-items:center;gap:12px;font-size:14px;line-height:1.6;margin:11px 0;text-align:right}
+.ep-line span:first-child{text-align:left}
+.ep-heading{font-size:12px;color:var(--grey);margin:0}
+.ep-key{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.ep-key span:before{content:'';display:inline-block;width:9px;height:9px;background:var(--opt);margin-right:4px;border-radius:2px}
+.ep-key span:nth-child(2):before{background:#e8a056}
+.ep-key span:last-child:before{background:#d7e1e3}
+.ep-track{height:24px;background:#d7e1e3;border-radius:3px;overflow:hidden;display:flex;text-align:left}
+.ep-track i{height:100%;font-size:12px;font-weight:700;color:white;background:var(--opt);font-style:normal;line-height:24px;text-indent:6px}
+.ep-track i+i{background:#e8a056}
+.ep-chart figcaption{border-top:1px solid var(--hair);padding-top:12px;margin-top:18px}
+.ep-memory{display:grid;grid-template-columns:1fr 1fr;gap:26px;margin:22px 0 10px}
+.ep-memory>div{background:var(--mist);border-radius:10px;padding:16px 18px}
+.ep-memory .ep-name{display:flex;align-items:center;justify-content:space-between;font-size:15px;font-weight:700;margin-bottom:12px}
+.ep-memory .ep-name strong{color:var(--opt)}
+.ep-memory .barline{font-size:13px;gap:8px;margin:7px 0}
+.ep-memory .barline b{flex:0 0 68px}
+.ep-memory .barline strong{font-size:14px;width:47px}
+.ep-memory .track{background:#dfe9e6;height:11px}
+.ep-memory .track i{opacity:.96}
+.ep-memory .track em{width:7px;height:7px;border-width:1px}
+.ep-short{display:none}
+@media(max-width:760px){
+ .ep-memory{grid-template-columns:1fr;gap:10px}
+ .ep-memory>div{padding:13px 15px}
+ .ep-chart{padding:14px 10px}
+ .ep-chart .seg button{padding:5px 10px;font-size:13px}
+ .ep-chart .tools{gap:7px}
+ .ep-line{grid-template-columns:40px 1fr 44px 51px;gap:5px;font-size:12px}
+ .ep-heading{font-size:11px}
+ .ep-key{gap:5px;justify-content:center}
+ .ep-key span:before{width:7px;height:7px;margin-right:2px}
+ .ep-track i{font-size:11px;text-indent:4px}
+ .ep-long,.ep-summary td:last-child,.ep-summary th:last-child{display:none}
+ .ep-short{display:inline}
+ #rust-epoll .ep-summary td,#rust-epoll .ep-summary th{padding:9px 4px;font-size:12px}
+ .ep-summary th small{font-size:10px;display:block}
+ #rust-epoll h2{text-wrap:wrap}
+}
+@media(max-width:375px){
+ .ep-chart .seg button{font-size:12px;padding:5px 7px}
+ .ep-heading .ep-key span:last-child{display:none}
+ #rust-epoll .ep-summary td,#rust-epoll .ep-summary th{font-size:11px;padding:8px 2px}
+}

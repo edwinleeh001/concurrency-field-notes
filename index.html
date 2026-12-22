@@ -2,13 +2,13 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="Go、Rust 和 Rattle 怎么选？从开发效率、并发模型、内存管理和生态出发。先看三门语言在 Colab Linux 下的 HTTP + JSON 和 TCP 回显实测，再看 Gin 与 Axum 的 HTTP 瓶颈和调优。">
+<meta name="description" content="Go、Rust 和 Rattle 怎么选？从开发效率、并发模型、内存管理和生态出发。先看三门语言在 Colab Linux 下的 HTTP + JSON 和 TCP 回显实测，复测 Rust 在一万条连接下的调度等待和缓冲区优化，再看 Gin 与 Axum 的 HTTP 瓶颈。">
 <title>Go、Rust 和 Rattle 怎么选？｜并发实验室</title>
-<link rel="stylesheet" href="assets/field.css?v=4">
+<link rel="stylesheet" href="assets/field.css?v=5">
 <link rel="icon" type="image/svg+xml" href="assets/mark.svg">
 </head>
 <body>
-<header><nav class="wrap"><a class="logo" href="#top"><img width="34" height="34" src="assets/mark.svg" alt="">并发实验室</a><div class="links"><a href="#choice">怎么选</a><a href="#features">核心差异</a><a href="#http-json">实验数据</a><a href="#tuning">调优</a><a href="#data">数据与源码</a></div></nav></header>
+<header><nav class="wrap"><a class="logo" href="#top"><img width="34" height="34" src="assets/mark.svg" alt="">并发实验室</a><div class="links"><a href="#choice">怎么选</a><a href="#features">核心差异</a><a href="#http-json">实验数据</a><a href="#rust-epoll">调优</a><a href="#data">数据与源码</a></div></nav></header>
 <main id="top">
 <section class="hero"><div class="wrap intro">
 <div class="lede"><div class="strip"><i></i>编程语言选型指南</div>
@@ -25,7 +25,7 @@
 </div>
 </div></section>
 <div class="wrap article">
-<aside class="rail"><a href="#choice">按项目选型</a><a href="#features">核心差异</a><a href="#http-json">Linux HTTP + JSON</a><a href="#colab">Linux TCP 回显</a><a href="#memory">Mac 内存实测</a><a href="#history">Mac HTTP 实测</a><a href="#tuning">修改与复测</a><a href="#evidence">排队与重传</a><a href="#data">复现与来源</a></aside>
+<aside class="rail"><a href="#choice">按项目选型</a><a href="#features">核心差异</a><a href="#http-json">Linux HTTP + JSON</a><a href="#rust-epoll">Rust 万连接复测</a><a href="#colab">Linux TCP 回显</a><a href="#memory">Mac 内存实测</a><a href="#history">Mac HTTP 实测</a><a href="#tuning">修改与复测</a><a href="#evidence">排队与重传</a><a href="#data">复现与来源</a></aside>
 <article>
 <section id="choice">
 <div class="tag">01 / 项目选型</div><h2>从项目里最难的部分开始选</h2>
@@ -71,6 +71,7 @@
 <p>三份精简服务都用 1,024 字节请求缓存和 256 字节响应缓存。Go 用 goroutine 和单独编写的解析器。Rust 和 Rattle 共用同一份解析与 epoll 事件循环代码，编译时只调整泛型约束和系统调用接口。</p>
 <div id="json-secondary"></div>
 <p id="json-equal"><b>精简后的 Rust 在两档中都占用最少内存。</b>5,000 条连接时，Rust 从 Axum 的 71.88 MiB 降到 8.57 MiB，同时以每秒 53,440 次超过了 Rattle 的 49,086 次。到 10,000 条连接时，精简 Rust 为 15.09 MiB，Rattle 为 15.91 MiB，差距只有 0.82 MiB。此时 Rattle 的吞吐中位数高出 46.4%，但两者的逐轮结果有重叠。部分轮次压测端 CPU 占用超过 95%，这组数字无法确定服务器的吞吐上限。</p>
+<p><a href="#rust-epoll"><b>为什么到 10,000 条连接就反转？看 53 次调度诊断与复测 ↓</b></a></p>
 <p class="fine">两组表格中的 Rattle 取自同一批测试。对照组同时改变了 HTTP 处理、JSON 解析、缓冲策略等，Rust 还改变了调度方式。不能把全部差距归给某个框架或编译器。</p>
 <details><summary>逐轮结果与 CPU 占用 · 50 次</summary>
 <div class="seg" id="json-load" role="group" aria-label="切换逐轮记录的连接数"></div>
@@ -90,8 +91,63 @@
 </details>
 <div class="downloads"><a href="https://colab.research.google.com/github/edwinleeh001/concurrency-field-notes/blob/main/downloads/http-json.ipynb" target="_blank" rel="noopener">在 Colab 中复现 HTTP 实验 <span>↗</span></a><a href="data/http-json.csv" download>HTTP + JSON · 50 轮记录 <span>CSV ↓</span></a></div>
 </section>
+<section id="rust-epoll">
+<div class="tag">04 / Google Colab · Rust 与 Rattle 复测</div>
+<h2>一万条连接，Rust 为什么会从领先变成落后？</h2>
+<p><b>再做六轮短测，两档的吞吐排名都反了。</b>上轮精简 Rust 在 5,000 条连接时比 Rattle 快 8.9%，到 10,000 条时却慢了 31.7%。按轮次配对，两个档位的领先者都只赢了 5 轮中的 3 轮。</p>
+<p>连接数翻倍后，精简 Rust 的单核利用率中位数从 91.9% 降到 57.9%，Rattle 则从 73.9% 升到 81.6%。万连接时每次请求估算消耗的服务端 CPU 时间分别为 16.03 和 15.61 微秒，只差 2.7%。5,000 条连接时，Rust 每次请求消耗 16.92 微秒，Rattle 用 15.40 微秒。Rust 当时每次请求耗费的 CPU 时间更多，靠更高的单核利用率取得了更高的吞吐。</p>
+<div class="focus"><p><b>同一份 Rust 程序，两轮能差多少？</b>这次在 10,000 条连接下，第 1 轮服务线程有 4.9% 的时间在等 CPU，每秒完成 58,009 次请求。第 2 轮等待升到 42.3%，每秒只完成 36,074 次。每次请求的 CPU 时间分别约为 16.37 和 15.84 微秒。</p></div>
+<p>这说明单次短测容易受到调度的影响。延长到每次 100 万请求后，Rattle 的吞吐连续三轮领先，<a href="#ep-results">优化 Rust 则把服务端 RSS 降到了 2.34 MiB</a>。</p>
+<h3>线程就绪后，等了多久才轮到它运行？</h3>
+<p>精简 Rust 和 Rattle 都用单线程 epoll，均未使用 Tokio。这次沿用原程序，从进程外读取 Linux 的<a href="https://docs.kernel.org/scheduler/sched-stats.html#proc-pid-schedstat">调度统计</a>，把服务线程实际执行的时间和已就绪但还在排队的时间分开。</p>
+<figure class="ep-chart">
+<div class="tools"><div class="seg" id="ep-test" role="group" aria-label="连接数和复测长度"></div><div class="seg" id="ep-impl" role="group" aria-label="选择精简服务"></div></div>
+<div class="ep-line ep-heading"><span>轮次</span><div class="ep-key"><span>运行</span><span>等 CPU</span><span>其余</span></div><span>等 CPU</span><span>次/秒</span></div>
+<div id="ep-bars"></div>
+<figcaption id="ep-caption" aria-live="polite"></figcaption>
+</figure>
+<p class="fine">图中按吞吐从高到低排列。灰色包括阻塞和采样误差，无法分辨具体的系统调用。橙色只表示服务线程在 Linux 运行队列中的等待。</p>
+<details><summary>按轮次核对三个实现的吞吐、延迟和 CPU 时间</summary>
+<p class="fine">随上方连接数和测试长度切换。顺序表示各轮内第几个启动。每请求 CPU 时间含用户态和内核态。内核占比以该进程消耗的 CPU 时间为分母。</p>
+<div class="scroll"><table id="ep-raw"></table></div>
+</details>
+<details><summary>调换服务端和压测端的 CPU 后，差距还在吗？</summary>
+<p>诊断组单独跑了 8 次。万连接时，服务端绑定 CPU 0，精简 Rust 和 Rattle 各有 40.0% 和 16.6% 的时间在等调度，吞吐为每秒 37,542 和 51,971 次。互换绑核后，等待占比分别为 29.8% 和 10.8%，吞吐为每秒 43,369 和 55,134 次。</p>
+<p>每种绑核只测了一轮，执行顺序也有变化。换核仍能观察到相似现象，但无法据此判断是哪一项后台负载、虚拟机策略或应用行为造成了等待。首轮实验没有记录调度等待，新测量只能提供解释线索。</p>
+</details>
+<h3>让一万条连接共用一组收发缓冲区</h3>
+<p>精简 Rust 给每条连接创建一个异步任务，里面保留 1,024 字节输入缓冲区和 256 字节输出缓冲区。即使没有半包，一万条连接光是这两块空间就约占 12.2 MiB。</p>
+<p>优化版改用显式的非阻塞状态机。事件循环处理完整请求时复用同一组缓冲区，读到半包或写入受阻时，才给这条连接单独保留数据，处理完就释放。解析器、JSON 编码和每批最多 1,024 个事件的设置都保持不变。</p>
+<div class="ep-memory"><div><div class="ep-name"><span>5,000 条连接</span><strong>节省 75.1%</strong></div><div class="barline base"><b>精简 Rust</b><div class="track"><i style="width:50.425%"></i><em style="left:51.011%"></em><em style="left:50.483%"></em><em style="left:50.000%"></em><em style="left:50.391%"></em><em style="left:50.345%"></em><em style="left:50.460%"></em></div><strong>8.57</strong></div><div class="barline io64"><b>优化 Rust</b><div class="track"><i style="width:12.557%"></i><em style="left:12.661%"></em><em style="left:12.523%"></em><em style="left:12.063%"></em><em style="left:12.592%"></em><em style="left:12.086%"></em><em style="left:12.592%"></em></div><strong>2.13</strong></div><div class="barline gin"><b>Rattle</b><div class="track"><i style="width:57.663%"></i><em style="left:57.629%"></em><em style="left:57.675%"></em><em style="left:57.629%"></em><em style="left:57.675%"></em><em style="left:57.652%"></em><em style="left:57.675%"></em></div><strong>9.80</strong></div></div><div><div class="ep-name"><span>10,000 条连接</span><strong>节省 84.7%</strong></div><div class="barline base"><b>精简 Rust</b><div class="track"><i style="width:88.660%"></i><em style="left:89.040%"></em><em style="left:88.718%"></em><em style="left:88.856%"></em><em style="left:88.603%"></em><em style="left:88.511%"></em><em style="left:88.373%"></em></div><strong>15.07</strong></div><div class="barline io64"><b>优化 Rust</b><div class="track"><i style="width:13.523%"></i><em style="left:13.488%"></em><em style="left:12.983%"></em><em style="left:13.672%"></em><em style="left:13.534%"></em><em style="left:13.511%"></em><em style="left:13.948%"></em></div><strong>2.30</strong></div><div class="barline gin"><b>Rattle</b><div class="track"><i style="width:93.520%"></i><em style="left:93.520%"></em><em style="left:93.520%"></em><em style="left:93.566%"></em><em style="left:93.543%"></em><em style="left:93.520%"></em><em style="left:93.520%"></em></div><strong>15.90</strong></div></div></div>
+<p class="fine">服务端 RSS，单位为 MiB。条形表示 6 轮短测的中位数，圆点是各轮测量，数值接近时重叠。节省比例以精简 Rust 为基准。遇到大量慢客户端或碎片化请求时，私有缓冲区会增多。</p>
+<h3 id="ep-results">减少内存占用后，吞吐也更高吗？</h3>
+<p>每个连接数下都覆盖了三种实现的全部 6 种出场顺序，每次短测跑 20 万个请求。万连接另做 3 轮延长测试，每次 100 万请求，每个实现都在首位、中间和末位各跑一次。</p>
+<div class="scroll"><table class="ep-summary"><thead><tr><th>连接数</th><th>实现</th><th>吞吐 <small>次/秒</small></th><th>RSS <small>MiB</small></th><th>P99 <small>ms</small></th><th>CPU <small>μs/请求</small></th></tr></thead><tbody>
+<tr class="ep-break"><td><span class="ep-long">5,000</span><span class="ep-short">5 千</span></td><td>精简 Rust</td><td>42,802</td><td>8.57</td><td>217.0</td><td>16.39</td></tr>
+<tr class="ep-tuned"><td><span class="ep-long">5,000</span><span class="ep-short">5 千</span></td><td>优化 Rust</td><td>43,309</td><td>2.13</td><td>197.2</td><td>15.90</td></tr>
+<tr class=""><td><span class="ep-long">5,000</span><span class="ep-short">5 千</span></td><td>Rattle</td><td>44,309</td><td>9.80</td><td>265.7</td><td>16.58</td></tr>
+<tr class="ep-break"><td><span class="ep-long">10,000</span><span class="ep-short">1 万</span></td><td>精简 Rust</td><td>49,624</td><td>15.07</td><td>306.3</td><td>16.46</td></tr>
+<tr class="ep-tuned"><td><span class="ep-long">10,000</span><span class="ep-short">1 万</span></td><td>优化 Rust</td><td>43,037</td><td>2.30</td><td>417.8</td><td>15.45</td></tr>
+<tr class=""><td><span class="ep-long">10,000</span><span class="ep-short">1 万</span></td><td>Rattle</td><td>45,359</td><td>15.90</td><td>375.9</td><td>15.89</td></tr>
+<tr class="ep-break"><td><span class="ep-long">10,000 · 延长</span><span class="ep-short">1 万 · 延长</span></td><td>精简 Rust</td><td>39,219</td><td>15.09</td><td>428.5</td><td>16.53</td></tr>
+<tr class="ep-tuned"><td><span class="ep-long">10,000 · 延长</span><span class="ep-short">1 万 · 延长</span></td><td>优化 Rust</td><td>42,081</td><td>2.34</td><td>632.9</td><td>16.25</td></tr>
+<tr class=""><td><span class="ep-long">10,000 · 延长</span><span class="ep-short">1 万 · 延长</span></td><td>Rattle</td><td>43,509</td><td>15.90</td><td>388.7</td><td>16.41</td></tr></tbody></table></div>
+<p class="fine">各列独立取中位数，P99 为每轮客户端往返延迟的第 99 百分位再取中位数。短测和延长测试分开统计。详细的 CPU 时间可以在上方逐轮表核对。</p>
+<div class="focus"><p><b>排名对短测波动很敏感。</b>本次短测中，精简 Rust 在 5,000 条连接时比 Rattle 慢 3.4%，在万连接时快 9.4%，两档的排名都与上轮相反。万连接时如果将六轮总请求数除以总耗时，精简 Rust 为每秒 42,144 次，Rattle 为 44,676 次，排名又变了。</p>
+<p><b>优化版最稳定的收益是节约内存。</b>万连接短测中，优化 Rust 的 RSS 从 15.07 降至 2.30 MiB，每请求 CPU 时间少了 6.2%。按轮次配对，优化版吞吐 3 胜 3 负。吞吐中位数低了 13.3%，P99 从 306.3 增至 417.8 毫秒。</p>
+<p><b>延长到每次 100 万请求后，Rattle 三轮吞吐都最高。</b>优化 Rust 的吞吐中位数比精简 Rust 高 7.3%，比 Rattle 低 3.3%。但与精简 Rust 按轮配对，优化版只在第 3 轮领先。RSS 从 15.09 降到 2.34 MiB，节省 84.5%，P99 却从 428.5 增至 632.9 毫秒。只有 3 轮数据，尚不能确定尾延迟上升的原因。</p></div>
+<details><summary>为什么每次请求少用 CPU，吞吐却没有稳定提高？</summary>
+<p>单线程的吞吐取决于每秒实际执行了多久，以及每次请求用掉多少 CPU 时间。万连接短测里，优化版每请求的 CPU 时间从 16.46 降到 15.45 微秒，但运行占比中位数也从 82.8% 降到 72.2%。各指标独立取中位数，无法直接相除还原表中吞吐。</p>
+<p>按<a href="https://man7.org/linux/man-pages/man5/proc_pid_stat.5.html">进程的用户态和内核态计时</a>逐轮计算，精简 Rust、优化 Rust 和 Rattle 的 CPU 时间分别有 89.3%、90.3% 和 90.1% 花在内核态。只优化应用层的空间有限。要定位具体耗时，还需要在独立压测机上按系统调用和内核函数采样。这次同时改了任务管理和缓冲策略，也无法单独估算两者对吞吐的贡献。</p></details>
+<details><summary>环境、采样范围和复现方法</summary>
+<p>本次只复测两份精简基线和优化 Rust。沿用上次 Colab Linux 6.6.159+ 实例，两个逻辑 CPU 在虚拟机中标为同一物理核心的硬件线程。除交换绑核的诊断组外，服务端固定在 CPU 0，Go 压测端固定在 CPU 1。两个原版服务和压测客户端的 SHA-256 与上轮相同。</p>
+<p>每轮新启服务，使用和上一节相同的 256 组 HTTP/1.1 请求。所有连接先各预热 5 次，再同步开始闭环压测。每条连接最多一条在途请求。每个响应逐一校验。除通用协议检查外，优化版还通过了模拟拆包、短写、背压恢复和连接交错测试。服务只处理本次限定的协议子集，Rattle 构建未做形式化证明。</p>
+<p>每约 40 毫秒采样。服务端 RSS 取计时窗内进程常驻内存的中位数，不含客户端和内核套接字。每请求 CPU 时间以服务线程实际运行的时间占比除以全轮吞吐量估算。共完成 1,780 万个计时请求，保留 9,653 个进程采样点。各轮采样跨度至少覆盖计时窗的 97.8%，采样期间网络命名空间内的 TCP 重传计数均未增加。延长测试单次约 23 至 27 秒，仍然是同机回环短测。</p>
+</details>
+<div class="downloads"><a href="https://colab.research.google.com/github/edwinleeh001/concurrency-field-notes/blob/main/downloads/rust-epoll.ipynb" target="_blank" rel="noopener">在 Colab 复现 Rust 调优 <span>↗</span></a><a href="data/rust-epoll.csv" download>三组实验 · 53 次测量 <span>CSV ↓</span></a><a href="downloads/rust-epoll.zip" download>优化源码与采样明细 <span>ZIP ↓</span></a><a href="data/http-json.csv" download>回看首轮实验 <span>CSV ↓</span></a></div>
+</section>
 <section id="colab">
-<div class="tag">04 / Google Colab · TCP 回显</div>
+<div class="tag">05 / Google Colab · TCP 回显</div>
 <h2>只做 64 字节 TCP 回显，结果有何变化？</h2>
 <p>在同一台虚拟机上，客户端发出 64 字节，服务器原样返回。每条连接收到并核对完整响应后，再发下一条。每个服务端都只用一个工作线程。只测 TCP 回显，未加入 HTTP、JSON、数据库或 TLS。Rattle 使用原生语法编译，跳过了形式化证明。</p>
 <div class="linux-key"><span class="gin">Go <small>goroutine</small></span><span class="base">Rust <small>Tokio</small></span><span class="io64">Rattle <small>async + epoll</small></span></div>
@@ -122,7 +178,7 @@
 <div class="downloads"><a href="https://colab.research.google.com/github/edwinleeh001/concurrency-field-notes/blob/main/downloads/colab.ipynb" target="_blank" rel="noopener">在 Colab 中复现 <span>↗</span></a><a href="data/colab.csv" download>Linux 逐轮记录 · 64 次 <span>CSV ↓</span></a></div>
 </section>
 <section id="memory">
-<div class="tag">05 / Mac · 内存实测</div><h2>从挂起任务到活跃连接，内存差多少？</h2>
+<div class="tag">06 / Mac · 内存实测</div><h2>从挂起任务到活跃连接，内存差多少？</h2>
 <p>接下来换到 Apple M1 Pro。挂起任务与裸 TCP 两组实验比较 <strong class="gin">Go 的 goroutine</strong> 和 <strong class="base">Rust 的 Tokio 任务</strong>。HTTP 实验再分别加入 Gin 和 Axum。Rattle 目前无法在这台 Mac 上原生运行。机器、系统、并发设置和采样方法都变了，请在各自的实验内比较。</p>
 <p>先让任务只等待一个信号，再看 TCP 回显和 HTTP 请求。任务越复杂，缓冲区、连接对象和协议解析所占的内存就越值得关注。</p>
 <div id="memory-plot"></div>
@@ -131,7 +187,7 @@
 <details><summary>裸 TCP 的吞吐和延迟</summary><p>1,000 条连接各完成 600 次 64 字节回显。Tokio 与 Go 分别达到 150,285 和 143,042 次/秒，P50 分别为 6.33 和 6.46 ms，P99 分别为 15.43 和 12.12 ms。这个实验不解析 HTTP，也没有 TLS。</p></details>
 </section>
 <section id="history">
-<div class="tag">06 / Mac · HTTP 实测</div><h2>5,000 条长连接下，为什么 Gin 更快？</h2>
+<div class="tag">07 / Mac · HTTP 实测</div><h2>5,000 条长连接下，为什么 Gin 更快？</h2>
 <p>每条连接发出一条请求，等完整响应回来再发下一条。5,000 条连接都在不断工作，和 5,000 条大部分时间空闲的连接差别很大。切换下表的两个接口，可以看出 JSON 处理对吞吐量的影响。</p>
 <figure class="opening"><div class="cap"><b>Rust Axum 与 Go Gin 的吞吐量</b><span>POST /json · 万次/秒</span></div><svg id="curve" role="img" aria-label="首轮四档并发数下两个框架的吞吐量走势" viewBox="0 0 530 306"></svg><figcaption>图中为 JSON 接口的四轮中位数。横轴按测试档位排列，下表可单独切换接口。</figcaption></figure>
 <div class="tools"><div class="seg" id="endpoints"></div><small id="history-note"></small></div>
@@ -147,7 +203,7 @@
 </svg><figcaption>Axum 的请求路径示意。计时覆盖整次往返，只有请求处理这一段在运行具体的业务逻辑。</figcaption></figure>
 </section>
 <section id="tuning">
-<div class="tag">07 / Mac · 优化与复测</div><h2>把一批 I/O 事件限制为 64 个</h2>
+<div class="tag">08 / Mac · 优化与复测</div><h2>把一批 I/O 事件限制为 64 个</h2>
 <p>Tokio 可以一次取出许多就绪的 I/O 事件。每个工作线程的<a href="https://github.com/tokio-rs/tokio/blob/tokio-1.55.0/tokio/src/runtime/builder.rs#L2047-L2091">本地队列能容纳 256 个任务</a>，队列满时一部分任务会转移到全局队列。就绪事件集中到来时，大批量唤醒可能增加排队和跨线程调度。</p>
 <p>我们筛选了几种配置，包括缩小批量、更改轮询间隔和拆分运行时。单轮探索里，64 的 P99 最低，因此把这个配置留到独立复测。工作线程数、请求体和响应体都不变。</p>
 <div class="codebox"><div><span>Rust &nbsp; · &nbsp; Tokio 1.55.0</span><button id="copy">复制代码</button></div><pre><code id="recipe">let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -168,7 +224,7 @@ runtime.block_on(serve());</code></pre><small>示意写法。serve() 代表启�
 <details><summary>查看六轮明细和原客户端复核</summary><div class="scroll"><table id="raw"></table></div><p id="control"></p></details>
 </section>
 <section id="evidence">
-<div class="tag">08 / Mac · 定位瓶颈</div><h2>排队发生在哪一段？</h2>
+<div class="tag">09 / Mac · 定位瓶颈</div><h2>排队发生在哪一段？</h2>
 <p>两套框架的 P99 都在高并发时大幅上升。为了区分应用、运行时和传输层的影响，我们增加了三个对照。每个对照只回答一部分问题。</p>
 <h3>① 工作线程的本地队列出现过溢出</h3>
 <p>单独构建带 Tokio 运行时计数器的版本，约每 40 毫秒采样一次。这里的“溢出”指本地队列满后把任务转移出去，任务不会因此丢失。</p>
@@ -183,10 +239,13 @@ runtime.block_on(serve());</code></pre><small>示意写法。serve() 代表启�
 <div class="scroll"><table id="uds"></table></div>
 <div class="focus" id="verdict"></div>
 </section>
-<section id="data"><div class="tag">09 / 复现</div><h2>数据、方法与源码</h2>
+<section id="data"><div class="tag">10 / 复现</div><h2>数据、方法与源码</h2>
 <h3>Linux · 三门语言的 HTTP + JSON</h3>
 <p>压缩包包括五份服务端实现、请求生成与校验代码、测量环境、原始进程采样和 50 轮汇总。可用其中的 <code>audit.py</code> 单独复核结果。</p>
 <div class="downloads"><a href="downloads/http-json.zip" download>HTTP 源码与原始采样 <span>ZIP ↓</span></a><a href="downloads/http-json.ipynb" download>HTTP 实验笔记本 <span>IPYNB ↓</span></a></div>
+<h3>Linux · Rust 与 Rattle 万连接复测</h3>
+<p>含 8 次调度诊断、36 次短测、9 次延长测试。附优化版 Rust、模拟 I/O 测试、原始 Linux 计数器、逐轮汇总和校验脚本。</p>
+<div class="downloads"><a href="downloads/rust-epoll.zip" download>Rust 优化源码与原始采样 <span>ZIP ↓</span></a><a href="downloads/rust-epoll.ipynb" download>Rust 复测笔记本 <span>IPYNB ↓</span></a></div>
 <h3>Linux · 三门语言的 TCP 回显</h3>
 <p>Colab 笔记本包含完整源码和运行步骤。压缩包另附编译器与程序的哈希、逐轮数据、原始进程采样和核对脚本。</p>
 <div class="downloads"><a href="downloads/colab.zip" download>源码与原始采样 <span>ZIP ↓</span></a><a href="downloads/colab.ipynb" download>可复现的 Colab 笔记本 <span>IPYNB ↓</span></a></div>
@@ -200,4 +259,4 @@ runtime.block_on(serve());</code></pre><small>示意写法。serve() 代表启�
 </section>
 </article></div>
 </main><footer><div class="wrap"><span>并发实验室 · 2026 年 12 月</span><a href="#top">回到顶部 ↑</a></div></footer>
-<script src="assets/data.js"></script><script src="assets/charts.js"></script><script src="assets/colab.js"></script><script src="assets/http-json.js"></script></body></html>
+<script src="assets/data.js"></script><script src="assets/charts.js"></script><script src="assets/colab.js"></script><script src="assets/http-json.js"></script><script src="assets/rust-epoll.js"></script></body></html>
